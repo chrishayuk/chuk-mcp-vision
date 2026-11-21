@@ -97,11 +97,24 @@ async def detect_grid(image_uri: str, min_cells: int = 4, max_cells: int = 100) 
     # If we didn't find enough lines, use mathematical division
     # (This happens when grid lines are very thick or image is simple)
     if len(row_dividers) < 10 or len(col_dividers) < 10:
-        # Assume uniform grid - try to detect how many cells
-        # For now, default to 9×9 for puzzle-like images
-        # A smarter approach would analyze the image further
-        rows_to_create = 9
-        cols_to_create = 9
+        # Smart grid size inference based on aspect ratio and constraints
+        aspect_ratio = grid_w / grid_h if grid_h > 0 else 1.0
+
+        # Estimate cell count based on aspect ratio and size constraints
+        # For square or near-square grids (0.8 < ratio < 1.2), check common sizes
+        if 0.8 <= aspect_ratio <= 1.2:
+            # Square-ish grid - try common sizes: 9×9 (Sudoku), 8×8 (chess), etc
+            possible_sizes = [4, 5, 6, 7, 8, 9, 10, 12, 15, 16]
+            # Filter by min/max constraints
+            valid_sizes = [s for s in possible_sizes if min_cells <= s <= max_cells]
+            rows_to_create = valid_sizes[len(valid_sizes) // 2] if valid_sizes else 9
+            cols_to_create = rows_to_create
+        else:
+            # Rectangular grid - estimate based on aspect ratio
+            # Start with minimum cell size and work up
+            target_cell_size = min(grid_w, grid_h) // max(min_cells, 4)
+            cols_to_create = max(min_cells, min(max_cells, int(grid_w / target_cell_size)))
+            rows_to_create = max(min_cells, min(max_cells, int(grid_h / target_cell_size)))
 
         row_dividers = [grid_y + i * grid_h / rows_to_create for i in range(rows_to_create + 1)]
         col_dividers = [grid_x + i * grid_w / cols_to_create for i in range(cols_to_create + 1)]

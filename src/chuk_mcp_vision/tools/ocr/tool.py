@@ -3,6 +3,11 @@
 import os
 from pathlib import Path
 
+# Suppress PaddleOCR and PaddlePaddle verbose logging
+os.environ["PPOCR_SHOW_LOG"] = "False"
+os.environ["FLAGS_ppl_log_level"] = "10"  # High level to suppress logs
+os.environ["GLOG_minloglevel"] = "3"  # Only show fatal errors
+
 # Set TESSDATA_PREFIX before importing pytesseract
 if "TESSDATA_PREFIX" not in os.environ:
     tessdata_dirs = [
@@ -14,6 +19,9 @@ if "TESSDATA_PREFIX" not in os.environ:
         if Path(tdir).exists():
             os.environ["TESSDATA_PREFIX"] = str(Path(tdir).parent) + "/"
             break
+
+import logging
+import warnings
 
 import cv2
 from chuk_mcp_server import tool
@@ -27,6 +35,14 @@ from ...models import (
     OCRWord,
 )
 from ..common import load_image_from_artifact
+
+# Suppress warnings
+warnings.filterwarnings("ignore")
+
+# Suppress logging from paddle and paddleocr
+logging.getLogger("ppocr").setLevel(logging.ERROR)
+logging.getLogger("paddle").setLevel(logging.ERROR)
+logging.getLogger("paddlex").setLevel(logging.ERROR)
 
 
 @tool
@@ -85,16 +101,46 @@ async def ocr_region(
 
 async def _ocr_paddleocr(img, language: str) -> OCRRegionResponse:
     """OCR using PaddleOCR."""
+    import sys
+    import os
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+
     try:
         from paddleocr import PaddleOCR
 
-        # Initialize PaddleOCR (v3.x API)
-        # Note: PaddleOCR 3.x changed the API significantly
-        ocr = PaddleOCR(lang=language)
+        # Suppress all output during initialization and prediction
+        # PaddleX (used by PaddleOCR 3.x) writes to FD 1/2 directly from C++,
+        # so we need OS-level redirection
+        f = StringIO()
 
-        # Run OCR (PaddleOCR v3.x API)
-        # result is a list of OCRResult objects (one per image/page)
-        results = ocr.predict(img)
+        # Save original file descriptors
+        stdout_fd = sys.stdout.fileno()
+        stderr_fd = sys.stderr.fileno()
+        saved_stdout = os.dup(stdout_fd)
+        saved_stderr = os.dup(stderr_fd)
+
+        # Redirect to /dev/null
+        devnull = os.open(os.devnull, os.O_WRONLY)
+
+        try:
+            os.dup2(devnull, stdout_fd)
+            os.dup2(devnull, stderr_fd)
+
+            # Initialize PaddleOCR (v3.x API)
+            # Note: PaddleOCR 3.x changed the API significantly
+            ocr = PaddleOCR(lang=language)
+
+            # Run OCR (PaddleOCR v3.x API)
+            # result is a list of OCRResult objects (one per image/page)
+            results = ocr.predict(img)
+        finally:
+            # Restore original file descriptors
+            os.dup2(saved_stdout, stdout_fd)
+            os.dup2(saved_stderr, stderr_fd)
+            os.close(saved_stdout)
+            os.close(saved_stderr)
+            os.close(devnull)
 
         if not results or not results[0]:
             return OCRRegionResponse(

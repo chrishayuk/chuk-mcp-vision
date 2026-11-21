@@ -25,6 +25,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 from chuk_mcp_vision.tools.grid.detect import detect_grid
 from chuk_mcp_vision.tools.grid.extract_cells import extract_grid_cells
 from chuk_mcp_vision.tools.grid.classify_cell import classify_cell_content
+from chuk_mcp_vision.tools.classify.digit_knn import classify_digit_knn
+from chuk_mcp_vision.tools.preprocess.morphology import morphological_clean
+from chuk_mcp_vision.tools.preprocess.threshold import adaptive_threshold
+from chuk_mcp_vision.tools.transform.rotate import compare_to_reference
 
 
 # Ground truth for Sudoku
@@ -139,6 +143,95 @@ async def demo_grid_tools():
         print("🎉 PERFECT! 100% accuracy!")
 
     print()
+
+    # Step 5: KNN Classification Demo
+    print("Step 5: Alternative Classification - KNN")
+    print("-" * 70)
+    print("Comparing OCR vs KNN for a few cells...")
+    print()
+
+    for i in range(min(3, len(cells_response.cells))):
+        cell_loc = cells_response.cells[i]
+        if grid_values[cell_loc.row][cell_loc.col]:  # Only test cells with digits
+            knn_result = await classify_digit_knn(cell_loc.image_uri, k=5)
+            ocr_digit = grid_values[cell_loc.row][cell_loc.col]
+
+            print(
+                f"   [{cell_loc.row},{cell_loc.col}]: OCR={ocr_digit}, "
+                f"KNN={knn_result.digit}, "
+                f"Agreement: {'✓' if ocr_digit == knn_result.digit else '✗'}"
+            )
+
+    print()
+    print("💡 KNN provides independent verification of OCR results")
+    print()
+
+    # Step 6: Preprocessing Enhancement Demo
+    print("Step 6: Preprocessing Enhancement Demo")
+    print("-" * 70)
+    print("Demonstrating morphological cleaning on a cell...")
+    print()
+
+    # Pick first non-empty cell
+    test_cell = None
+    for cell_loc in cells_response.cells:
+        if grid_values[cell_loc.row][cell_loc.col]:
+            test_cell = cell_loc
+            break
+
+    if test_cell:
+        print(f"Testing cell [{test_cell.row},{test_cell.col}]:")
+        print()
+
+        # Apply adaptive threshold
+        binary_result = await adaptive_threshold(
+            test_cell.image_uri, method="gaussian", block_size=11, c_constant=2
+        )
+        print("   1. Adaptive threshold applied")
+        print(f"      Improvement: +{binary_result.improvement_estimate:.0%}")
+
+        # Apply morphological opening
+        morph_result = await morphological_clean(
+            binary_result.output_image_uri, operation="open", kernel_size=3, iterations=1
+        )
+        print("   2. Morphological opening applied")
+        print(f"      Improvement: +{morph_result.improvement_estimate:.0%}")
+
+        print()
+        print("💡 Preprocessing can improve OCR accuracy on low-quality images")
+        print()
+
+    # Step 7: Image Similarity Demo
+    print("Step 7: Image Similarity Comparison Demo")
+    print("-" * 70)
+    print("Finding similar digits using SSIM...")
+    print()
+
+    # Collect all '7' digits as reference set
+    seven_refs = []
+    for cell_loc in cells_response.cells[:20]:  # Check first 20 cells
+        if grid_values[cell_loc.row][cell_loc.col] == 7:
+            seven_refs.append(cell_loc.image_uri)
+
+    if len(seven_refs) >= 2:
+        # Use first as reference set, second as query
+        reference_uris = seven_refs[:1]
+        query_uri = seven_refs[1]
+
+        similarity_result = await compare_to_reference(query_uri, reference_uris, method="ssim")
+
+        print("   Comparing two '7' digits:")
+        print(f"   Similarity score: {similarity_result['best_score']:.3f}")
+        print(
+            f"   Match quality: {'Excellent' if similarity_result['best_score'] > 0.9 else 'Good'}"
+        )
+        print(f"   Is outlier: {similarity_result['is_outlier']}")
+
+        print()
+        print("💡 Image similarity can verify digit classification")
+        print()
+
+    print()
     print("=" * 70)
     print("Key Insights:")
     print("=" * 70)
@@ -147,6 +240,11 @@ async def demo_grid_tools():
     print("   - detect_grid works for ANY rectangular grid")
     print("   - extract_grid_cells works for ANY grid size")
     print("   - classify_cell_content works for digits, text, checkboxes")
+    print()
+    print("🔧 Additional tools demonstrated:")
+    print("   - KNN classification (alternative to OCR)")
+    print("   - Morphological operations (noise removal)")
+    print("   - Image similarity (SSIM comparison)")
     print()
     print("🤖 An AI agent can now orchestrate these tools for:")
     print("   - Sudoku puzzles")

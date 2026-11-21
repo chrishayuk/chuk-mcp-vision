@@ -200,6 +200,26 @@ Respond ONLY with the content value (digit, text, or "empty"). Nothing else."""
     # Query each provider
     for provider in providers:
         try:
+            # Validate API key exists
+            if provider == VisionLLMProvider.OPENAI.value:
+                if not os.getenv("OPENAI_API_KEY"):
+                    raise ValueError(
+                        "OPENAI_API_KEY not found in environment. "
+                        "Set it with: export OPENAI_API_KEY='sk-...'"
+                    )
+            elif provider == VisionLLMProvider.ANTHROPIC.value:
+                if not os.getenv("ANTHROPIC_API_KEY"):
+                    raise ValueError(
+                        "ANTHROPIC_API_KEY not found in environment. "
+                        "Set it with: export ANTHROPIC_API_KEY='sk-ant-...'"
+                    )
+            elif provider == VisionLLMProvider.GOOGLE.value:
+                if not os.getenv("GOOGLE_API_KEY"):
+                    raise ValueError(
+                        "GOOGLE_API_KEY not found in environment. "
+                        "Set it with: export GOOGLE_API_KEY='...'"
+                    )
+
             # Get model for this provider (use config or default)
             provider_model = model_config.get(provider)
 
@@ -247,7 +267,8 @@ Respond ONLY with the content value (digit, text, or "empty"). Nothing else."""
                 }
             )
 
-        except Exception as e:
+        except ValueError as e:
+            # Missing API key or invalid configuration
             results.append(
                 {
                     "provider": provider,
@@ -256,7 +277,37 @@ Respond ONLY with the content value (digit, text, or "empty"). Nothing else."""
                     "confidence": 0.0,
                     "raw_response": None,
                     "success": False,
-                    "error": str(e),
+                    "error": f"Configuration error: {str(e)}",
+                    "error_type": "config",
+                }
+            )
+        except Exception as e:
+            # Catch-all for API errors, network issues, etc.
+            error_type = "unknown"
+            error_msg = str(e)
+
+            # Classify error type for better debugging
+            if "rate" in error_msg.lower() or "quota" in error_msg.lower():
+                error_type = "rate_limit"
+            elif "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
+                error_type = "timeout"
+            elif "network" in error_msg.lower() or "connection" in error_msg.lower():
+                error_type = "network"
+            elif "auth" in error_msg.lower() or "401" in error_msg or "403" in error_msg:
+                error_type = "auth"
+            elif "parse" in error_msg.lower() or "json" in error_msg.lower():
+                error_type = "parse"
+
+            results.append(
+                {
+                    "provider": provider,
+                    "model": None,
+                    "value": None,
+                    "confidence": 0.0,
+                    "raw_response": None,
+                    "success": False,
+                    "error": error_msg,
+                    "error_type": error_type,
                 }
             )
 
